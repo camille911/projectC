@@ -1,70 +1,91 @@
 # projectC
 
-Wire two *published* module APIs without copying their implementations:
+Integrates two **published module APIs** without copying or vendoring either
+downstream implementation:
 
 - **project A** — `company_shared_api.normalize_customer_id` (customer-ID normalization)
 - **project B** — `order_api_b.validate_order` (B1 order validation)
 
-projectC never vendors or re-implements A or B. It imports and calls their
-public module APIs directly, pinned to fixed wheel versions.
+projectC is structured as a **deliverable package** (`project-c`): downstream
+teams install it from the internal package registry and call its public API,
+the same way projectC consumes A and B.
 
 ## Layout
 
 ```
 projectC/
-├── pyproject.toml          # metadata + pinned dependency coordinates
-├── main.py                 # CLI demo
+├── .gitlab-ci.yml           # CI: test -> build -> release
+├── pyproject.toml           # metadata + pinned dependency coordinates + CLI entry
+├── README.md
+├── docs/
+│   └── api.md               # public consumer contract for downstream teams
 ├── src/project_c/
 │   ├── __init__.py
-│   └── core.py             # composed pipeline
-└── tests/test_integration.py
+│   ├── core.py              # integration layer (calls A + B public APIs)
+│   └── cli.py               # console entry point (project-c-demo)
+├── tests/test_integration.py
+└── vendor/
+    ├── wheels/              # local-offline wheels (demo fallback)
+    └── checksums.txt        # SHA-256 of the vendored wheels
 ```
 
-## Dependencies
+## Dependencies (pinned)
 
-Declared in `pyproject.toml` (version-pinned):
+| Coordinate | Provides | Source |
+|---|---|---|
+| `company-shared-api==0.1.0` | `normalize_customer_id` | internal registry |
+| `order-api-b==0.1.0` | `validate_order` (B1) | internal registry |
 
-| Coordinate | Provides |
-|---|---|
-| `company-shared-api==0.1.0` | `normalize_customer_id`, `sign_request`, `mask_sensitive_fields` |
-| `order-api-b==0.1.0` | `validate_order` (B1), `OrderValidationError` |
+Their wheels are pulled from the internal GitLab package registry in CI. The
+`vendor/wheels/` folder is only an offline fallback for local demos; see
+`vendor/checksums.txt` for integrity hashes.
 
-In a real deployment these wheels come from the company private PyPI index;
-for this local demo the wheels are installed from a local wheelhouse.
+## Public API (summary)
+
+See `docs/api.md` for the full contract.
+
+```python
+from project_c import normalize_customer_id, validate_order, process_customer_and_order
+
+normalize_customer_id("  cn- 001-a ")   # -> "CN001A"
+validate_order({...})                    # B1 validation
+process_customer_and_order("cn-1", {...})  # -> "CN1"
+```
 
 ## Install & run
 
-**Real deployment** (wheels on the company private PyPI index):
+### As a consumer (internal registry)
 
 ```bash
-python -m venv .venv
-.\.venv\Scripts\python -m pip install --upgrade pip
-.\.venv\Scripts\python -m pip install -e .[test]
+pip install project-c==0.1.0
+project-c-demo "  cn- 001-a "
 ```
 
-**Local demo** (wheels vendored in `vendor/wheels`). Because
-`order-api-b` still declares optional B3 deps (`b-contracts`,
-`order-outbound-b3`) that are out of scope for the B1 baseline, install the
-two vendored wheels with `--no-deps`:
+### Local demo (no registry access)
 
 ```bash
 python -m venv .venv
 .\.venv\Scripts\python -m pip install --upgrade pip
 .\.venv\Scripts\python -m pip install --no-index --no-deps `
   --find-links vendor\wheels company-shared-api==0.1.0 order-api-b==0.1.0
-.\.venv\Scripts\python -m pip install pytest
-```
+.\.venv\Scripts\python -m pip install -e ".[test]"
 
-Then, from the project root, add `src` to the Python path and run:
-
-```bash
 $env:PYTHONPATH = "src"
-.\.venv\Scripts\python main.py "  cn- 001-a "   # demo: A + B1
-.\.venv\Scripts\python -m pytest                # integration tests (10)
+.\.venv\Scripts\python main.py "  cn- 001-a "   # fallback entry
+.\.venv\Scripts\python -m pytest                # 10 integration tests
 ```
 
-## Contract
+## GitLab workflow
 
-- `normalize_customer_id(value: str) -> str` (project A API)
-- `validate_order(order: dict) -> None` (project B API, B1)
-- `process_customer_and_order(customer_id, order) -> str`
+- **Develop** on a feature branch (`feature/...`), never directly on `main`.
+- Merge via **MR + review**; CI enforces the test gate before merge.
+- On a **tag** (`v0.1.0`), CI builds and publishes `project-c` to the internal
+  package registry.
+- Configure upstream indexes in `.gitlab-ci.yml` (`<PROJECT_A_ID>` /
+  `<PROJECT_B_ID>`).
+
+## Contract & change policy
+
+- Input constraints, exception types, dependency versions, or pipeline
+  semantics are contract changes and require a version bump plus a
+  `docs/api.md` update.
