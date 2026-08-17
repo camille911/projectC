@@ -1,0 +1,41 @@
+# GitHub Actions CI for projectC
+#
+# On GitHub there is no internal package registry, so the A/B wheels are
+# installed from the vendored wheelhouse (vendor/wheels) with --no-deps:
+#   - projectC itself is installed in editable mode (no-deps)
+#   - the integration test suite is then run
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    name: pytest (py${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install vendored A/B wheels (no-deps)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --no-index --no-deps --find-links vendor/wheels \
+            company-shared-api==0.1.0 order-api-b==0.1.0
+
+      - name: Install projectC + test deps
+        run: python -m pip install -e ".[test]" --no-deps
+
+      - name: Run integration tests
+        run: python -m pytest -v

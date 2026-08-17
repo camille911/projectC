@@ -6,26 +6,28 @@ downstream implementation:
 - **project A** — `company_shared_api.normalize_customer_id` (customer-ID normalization)
 - **project B** — `order_api_b.validate_order` (B1 order validation)
 
-projectC is structured as a **deliverable package** (`project-c`): downstream
-teams install it from the internal package registry and call its public API,
-the same way projectC consumes A and B.
+projectC is a small experiment on **GitHub**. It consumes the A/B wheels from
+the vendored wheelhouse (`vendor/wheels/`) and calls their public APIs only —
+no A/B source is copied into this repository.
 
 ## Layout
 
 ```
 projectC/
-├── .gitlab-ci.yml           # CI: test -> build -> release
-├── pyproject.toml           # metadata + pinned dependency coordinates + CLI entry
+├── .github/
+│   └── workflows/ci.yml    # GitHub Actions: pytest on push / PR
+├── pyproject.toml           # metadata + pinned dependencies + CLI entry
 ├── README.md
 ├── docs/
-│   └── api.md               # public consumer contract for downstream teams
+│   └── api.md               # public consumer contract
 ├── src/project_c/
 │   ├── __init__.py
 │   ├── core.py              # integration layer (calls A + B public APIs)
 │   └── cli.py               # console entry point (project-c-demo)
+├── main.py                  # thin local-run fallback
 ├── tests/test_integration.py
 └── vendor/
-    ├── wheels/              # local-offline wheels (demo fallback)
+    ├── wheels/              # A/B wheels (offline install source)
     └── checksums.txt        # SHA-256 of the vendored wheels
 ```
 
@@ -33,12 +35,11 @@ projectC/
 
 | Coordinate | Provides | Source |
 |---|---|---|
-| `company-shared-api==0.1.0` | `normalize_customer_id` | internal registry |
-| `order-api-b==0.1.0` | `validate_order` (B1) | internal registry |
+| `company-shared-api==0.1.0` | `normalize_customer_id` | `vendor/wheels` |
+| `order-api-b==0.1.0` | `validate_order` (B1) | `vendor/wheels` |
 
-Their wheels are pulled from the internal GitLab package registry in CI. The
-`vendor/wheels/` folder is only an offline fallback for local demos; see
-`vendor/checksums.txt` for integrity hashes.
+The A/B wheels are not on public PyPI, so they are vendored under
+`vendor/wheels/` and verified against `vendor/checksums.txt`.
 
 ## Public API (summary)
 
@@ -54,35 +55,33 @@ process_customer_and_order("cn-1", {...})  # -> "CN1"
 
 ## Install & run
 
-### As a consumer (internal registry)
-
-```bash
-pip install project-c==0.1.0
-project-c-demo "  cn- 001-a "
-```
-
-### Local demo (no registry access)
+### Local demo
 
 ```bash
 python -m venv .venv
 .\.venv\Scripts\python -m pip install --upgrade pip
+# 1) install the vendored A/B wheels
 .\.venv\Scripts\python -m pip install --no-index --no-deps `
   --find-links vendor\wheels company-shared-api==0.1.0 order-api-b==0.1.0
-.\.venv\Scripts\python -m pip install -e ".[test]"
+# 2) install projectC + pytest
+.\.venv\Scripts\python -m pip install -e ".[test]" --no-deps
 
-$env:PYTHONPATH = "src"
-.\.venv\Scripts\python main.py "  cn- 001-a "   # fallback entry
-.\.venv\Scripts\python -m pytest                # 10 integration tests
+# 3) run the demo
+.\.venv\Scripts\python -m project_c.cli "  cn- 001-a "
+# or via the installed console script:
+.\.venv\Scripts\project-c-demo "  cn- 001-a "
+
+# 4) run integration tests (expect 10 passed)
+.\.venv\Scripts\python -m pytest
 ```
 
-## GitLab workflow
+## GitHub workflow
 
-- **Develop** on a feature branch (`feature/...`), never directly on `main`.
-- Merge via **MR + review**; CI enforces the test gate before merge.
-- On a **tag** (`v0.1.0`), CI builds and publishes `project-c` to the internal
-  package registry.
-- Configure upstream indexes in `.gitlab-ci.yml` (`<PROJECT_A_ID>` /
-  `<PROJECT_B_ID>`).
+- **Develop** on a feature branch, open a **pull request** to `main`.
+- **GitHub Actions** runs the pytest job on every push/PR as the merge gate
+  (installs the vendored A/B wheels + projectC, then runs `pytest`).
+- This is a minimal experiment: there is no package publishing step and no
+  internal registry; `vendor/wheels/` is the dependency source.
 
 ## Contract & change policy
 

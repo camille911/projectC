@@ -20,7 +20,7 @@ dependencies = [
 test = ["pytest>=8"]
 
 [project.urls]
-Documentation = "https://gitlab.example.com/project-c/-/blob/main/docs/api.md"
+Documentation = "https://github.com/camille911/projectC/blob/main/docs/api.md"
 
 [project.scripts]
 project-c-demo = "project_c.cli:main"
